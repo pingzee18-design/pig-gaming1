@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>可愛豬豬消消樂 - 單機版</title>
+    <style>
+        :root {
+            --primary-pink: #ffafbd;
+            --bg-color: #fff0f3;
+            --accent-color: #ff4d6d;
+            --board-size: min(90vw, 420px);
+            --grid-count: 8;
+            --cell-size: calc(var(--board-size) / var(--grid-count));
+        }
+
+        * { box-sizing: border-box; user-select: none; -webkit-tap-highlight-color: transparent; }
+
+        body {
+            margin: 0; padding: 10px; display: flex; flex-direction: column;
+            align-items: center; justify-content: flex-start; min-height: 100vh;
+            background-color: var(--bg-color); font-family: 'Segoe UI', 'Microsoft JhengHei', sans-serif;
+            overflow-x: hidden;
+        }
+
+        /* 遊戲介面 */
+        #game-container { width: 100%; max-width: 420px; display: flex; flex-direction: column; align-items: center; }
+
+        #ui-container {
+            width: 100%; padding: 15px; background: white;
+            border-radius: 25px 25px 0 0; box-shadow: 0 -5px 15px rgba(0,0,0,0.05);
+            margin-top: 10px; display: flex; flex-direction: column; gap: 10px;
+        }
+
+        .stat-row { display: flex; justify-content: space-between; align-items: center; }
+        .stat-label { font-size: 12px; color: #888; font-weight: bold; }
+        .stat-value { font-size: 24px; font-weight: 900; color: var(--accent-color); }
+
+        .health-bar-container {
+            width: 100%; height: 18px; background: #eee;
+            border-radius: 10px; overflow: hidden; border: 2px solid #fff;
+        }
+
+        #health-fill {
+            width: 100%; height: 100%;
+            background: linear-gradient(90deg, #ffafbd, #ff4d6d);
+            transition: width 0.1s linear;
+        }
+
+        #game-board {
+            width: var(--board-size); height: var(--board-size);
+            background: #ffe5ec; display: grid; margin: 0 auto;
+            grid-template-columns: repeat(var(--grid-count), 1fr);
+            grid-template-rows: repeat(var(--grid-count), 1fr);
+            position: relative; border: 5px solid white;
+            border-radius: 0 0 25px 25px; box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+            overflow: hidden; touch-action: none;
+        }
+
+        .cell {
+            width: var(--cell-size); height: var(--cell-size);
+            position: absolute; display: flex; align-items: center;
+            justify-content: center; cursor: pointer;
+            transition: transform 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            z-index: 1;
+        }
+
+        .piggy { width: 85%; height: 85%; object-fit: contain; pointer-events: none; }
+        .cell.selected { background: rgba(255, 255, 255, 0.7); border-radius: 12px; transform: scale(1.1); z-index: 10; }
+
+        #controls { margin-top: 20px; display: flex; gap: 10px; justify-content: center; width: 100%; }
+        .btn {
+            padding: 12px 30px; font-size: 16px; font-weight: bold;
+            border: none; border-radius: 50px; background: var(--accent-color);
+            color: white; cursor: pointer; box-shadow: 0 5px 15px rgba(255, 77, 109, 0.3);
+            transition: transform 0.2s;
+        }
+        .btn:active { transform: scale(0.95); }
+
+        #overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.85); display: flex; flex-direction: column;
+            align-items: center; justify-content: center; z-index: 4000;
+            color: white; text-align: center; backdrop-filter: blur(8px);
+        }
+
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="ui-container">
+            <div class="stat-row">
+                <div>
+                    <div class="stat-label">存活時間 (秒)</div>
+                    <div id="survival-time" class="stat-value">0</div>
+                </div>
+                <div style="text-align: right;">
+                    <div class="stat-label">最高紀錄</div>
+                    <div id="best-time" class="stat-value">0</div>
+                </div>
+            </div>
+            <div class="health-bar-container"><div id="health-fill"></div></div>
+        </div>
+
+        <div id="game-board"></div>
+
+        <div id="controls">
+            <button id="start-btn" class="btn">開始遊戲</button>
+        </div>
+    </div>
+
+    <!-- 遊戲結束提示 -->
+    <div id="overlay" class="hidden">
+        <h1 id="overlay-title">時間到！</h1>
+        <p id="overlay-msg">消除豬豬來恢復能量</p>
+        <div id="final-score" style="font-size: 48px; margin: 15px; color: var(--primary-pink); font-weight: 900;">0</div>
+        <button id="overlay-btn" class="btn">再次嘗試</button>
+    </div>
+
+    <script>
+        // --- 遊戲資源與設定 ---
+        const COLORS = ["pink", "purple", "yellow", "green", "blue"];
+        const ASSETS_BASE = "https://raw.githubusercontent.com/pingzee18-design/my-pig-assets/main/";
+        const ASSETS = {
+            pink: ASSETS_BASE + "%E7%B2%89%E8%B1%AC.png",
+            purple: ASSETS_BASE + "%E7%B4%AB%E8%B1%AC.png",
+            yellow: ASSETS_BASE + "%E9%BB%83%E8%B1%AC.png",
+            green: ASSETS_BASE + "%E7%B6%A0%E8%B1%AC.png",
+            blue: ASSETS_BASE + "%E8%97%8D%E8%B1%AC.png"
+        };
+
+        let board = [], survivalTime = 0, health = 30, gameActive = false, selectedCell = null;
+        let timerId, survivalId, isProcessing = false;
+        let bestTime = localStorage.getItem('piggy_best_time') || 0;
+
+        const boardEl = document.getElementById('game-board');
+        const bestTimeEl = document.getElementById('best-time');
+        bestTimeEl.innerText = bestTime;
+
+        // --- 初始化遊戲盤面 ---
+        function initBoard() {
+            boardEl.innerHTML = ''; 
+            board = [];
+            for (let r = 0; r < 8; r++) {
+                board[r] = [];
+                for (let c = 0; c < 8; c++) {
+                    let type;
+                    // 確保初始化時不會有現成的三連線
+                    do { type = COLORS[Math.floor(Math.random() * 5)]; }
+                    while ((r >= 2 && board[r-1][c].type === type && board[r-2][c].type === type) || 
+                           (c >= 2 && board[r][c-1].type === type && board[r][c-2].type === type));
+                    
+                    const el = createCell(r, c, type);
+                    board[r][c] = { r, c, type, el };
+                    boardEl.appendChild(el);
+                }
+            }
+        }
+
+        function createCell(r, c, type) {
+            const div = document.createElement('div');
+            div.className = 'cell'; 
+            updateCellPos(div, r, c);
+            div.innerHTML = `<img src="${ASSETS[type]}" class="piggy" onerror="this.src='https://via.placeholder.com/50?text=Pig'">`;
+            div.onpointerdown = (e) => {
+                e.preventDefault();
+                handleCellInteraction(r, c);
+            };
+            return div;
+        }
+
+        function updateCellPos(el, r, c) {
+            if (!el) return;
+            const size = boardEl.clientWidth / 8;
+            el.style.width = size + "px";
+            el.style.height = size + "px";
+            el.style.transform = `translate(${c * size}px, ${r * size}px)`;
+        }
+
+        // --- 核心玩法邏輯 ---
+        async function handleCellInteraction(r, c) {
+            if (!gameActive || isProcessing) return;
+            if (r < 0 || r >= 8 || c < 0 || c >= 8) return;
+            
+            const current = board[r][c];
+            if (!current || !current.el) return;
+
+            if (!selectedCell) {
+                selectedCell = current;
+                current.el.classList.add('selected');
+            } else {
+                const prev = selectedCell;
+                if (prev && prev.el) prev.el.classList.remove('selected');
+                selectedCell = null;
+                
+                // 判斷是否為相鄰格位
+                if (prev && (Math.abs(prev.r - r) + Math.abs(prev.c - c) === 1)) {
+                    await swap(prev.r, prev.c, r, c);
+                }
+            }
+        }
+
+        async function swap(r1, c1, r2, c2) {
+            isProcessing = true;
+            const cell1 = board[r1][c1];
+            const cell2 = board[r2][c2];
+
+            if (!cell1 || !cell2) {
+                isProcessing = false;
+                return;
+            }
+
+            // 交換邏輯
+            board[r1][c1] = cell2; board[r2][c2] = cell1;
+            cell1.r = r2; cell1.c = c2; cell2.r = r1; cell2.c = c1;
+
+            updateCellPos(cell1.el, r2, c2);
+            updateCellPos(cell2.el, r1, c1);
+            
+            await new Promise(res => setTimeout(res, 300));
+            
+            const matches = checkMatches();
+            if (matches.length > 0) {
+                await processMatches(matches);
+            } else {
+                // 如果沒有連線則換回來
+                board[r1][c1] = cell1; board[r2][c2] = cell2;
+                cell1.r = r1; cell1.c = c1; cell2.r = r2; cell2.c = c2;
+                updateCellPos(cell1.el, r1, c1);
+                updateCellPos(cell2.el, r2, c2);
+                await new Promise(res => setTimeout(res, 300));
+            }
+            isProcessing = false;
+        }
+
+        function checkMatches() {
+            let matched = new Set();
+            // 橫向檢查
+            for (let r = 0; r < 8; r++) {
+                let count = 1;
+                for (let c = 1; c <= 8; c++) {
+                    if (c < 8 && board[r][c] && board[r][c-1] && board[r][c].type === board[r][c-1].type) count++;
+                    else { if (count >= 3) for (let i = 1; i <= count; i++) matched.add(board[r][c-i]); count = 1; }
+                }
+            }
+            // 縱向檢查
+            for (let c = 0; c < 8; c++) {
+                let count = 1;
+                for (let r = 1; r <= 8; r++) {
+                    if (r < 8 && board[r][c] && board[r-1][c] && board[r][c].type === board[r-1][c].type) count++;
+                    else { if (count >= 3) for (let i = 1; i <= count; i++) matched.add(board[r-i][c]); count = 1; }
+                }
+            }
+            return Array.from(matched);
+        }
+
+        async function processMatches(matches) {
+            // 恢復血量
+            health = Math.min(40, health + matches.length * 0.8);
+            matches.forEach(m => {
+                if (m && m.el) {
+                    m.el.style.transform += " scale(0)";
+                    setTimeout(() => m.el.remove(), 250);
+                    board[m.r][m.c].type = null;
+                }
+            });
+            await new Promise(res => setTimeout(res, 300));
+            await fillGaps();
+        }
+
+        async function fillGaps() {
+            let moved = false;
+            for (let c = 0; c < 8; c++) {
+                let empty = 0;
+                for (let r = 7; r >= 0; r--) {
+                    if (board[r][c].type === null) empty++;
+                    else if (empty > 0) {
+                        const cell = board[r][c];
+                        board[r+empty][c] = cell;
+                        board[r][c] = { r, c, type: null, el: null };
+                        cell.r += empty;
+                        updateCellPos(cell.el, cell.r, c);
+                        moved = true;
+                    }
+                }
+                for (let i = 0; i < empty; i++) {
+                    const r = empty - i - 1;
+                    const type = COLORS[Math.floor(Math.random() * 5)];
+                    const el = createCell(-1-i, c, type);
+                    boardEl.appendChild(el);
+                    board[r][c] = { r, c, type, el };
+                    setTimeout(() => updateCellPos(el, r, c), 50);
+                    moved = true;
+                }
+            }
+            if (moved) {
+                await new Promise(res => setTimeout(res, 400));
+                const nextMatches = checkMatches();
+                if (nextMatches.length > 0) await processMatches(nextMatches);
+            }
+        }
+
+        // --- 遊戲流程控制 ---
+        function startGame() {
+            gameActive = true; 
+            survivalTime = 0; 
+            health = 30;
+            document.getElementById('overlay').classList.add('hidden');
+            document.getElementById('survival-time').innerText = "0";
+            document.getElementById('start-btn').classList.add('hidden');
+            initBoard();
+            
+            if (timerId) clearInterval(timerId);
+            if (survivalId) clearInterval(survivalId);
+            
+            // 扣血計時器
+            timerId = setInterval(() => {
+                health -= 0.18;
+                const fill = document.getElementById('health-fill');
+                if (fill) fill.style.width = (Math.max(0, health) / 40 * 100) + '%';
+                if (health <= 0) endGame();
+            }, 100);
+            
+            // 生存秒數計時器
+            survivalId = setInterval(() => {
+                survivalTime++;
+                document.getElementById('survival-time').innerText = survivalTime;
+            }, 1000);
+        }
+
+        function endGame() {
+            gameActive = false;
+            clearInterval(timerId); 
+            clearInterval(survivalId);
+            
+            document.getElementById('overlay').classList.remove('hidden');
+            document.getElementById('final-score').innerText = survivalTime;
+
+            // 儲存本地最高紀錄
+            if (survivalTime > bestTime) {
+                bestTime = survivalTime;
+                localStorage.setItem('piggy_best_time', bestTime);
+                bestTimeEl.innerText = bestTime;
+            }
+        }
+
+        document.getElementById('start-btn').onclick = startGame;
+        document.getElementById('overlay-btn').onclick = startGame;
+
+        // 初始化盤面（未開始前先顯示）
+        initBoard();
+
+    </script>
+</body>
+</html>
